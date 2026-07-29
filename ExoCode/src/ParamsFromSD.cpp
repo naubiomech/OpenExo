@@ -86,7 +86,23 @@
                     #endif
 
                     //Open File
-                    param_file = SD.open(filename.c_str(), FILE_READ);
+                    const char* filename_candidates[] = {
+                        filename.c_str(),
+                        "hipControllers/swingStanceFSRless.csv",
+                        "hipControllers/swingstanceFSRless.csv"
+                    };
+
+                    bool file_opened = false;
+                    for (uint8_t filename_idx = 0; filename_idx < (sizeof(filename_candidates) / sizeof(filename_candidates[0])); filename_idx++)
+                    {
+                        param_file = SD.open(filename_candidates[filename_idx], FILE_READ);
+                        if (param_file)
+                        {
+                            filename = filename_candidates[filename_idx];
+                            file_opened = true;
+                            break;
+                        }
+                    }
 
                     #ifdef SD_PARAM_DEBUG
                         logger::print("set_controller_params : ");
@@ -95,7 +111,7 @@
                     #endif
 
                     //Check file exists
-                    if (param_file)
+                    if (file_opened)
                     {   
                         while(param_file.available())
                         {

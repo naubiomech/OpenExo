@@ -498,6 +498,7 @@ namespace config_defs
 			{"calibrManager", (uint8_t)config_defs::hip_controllers::calibr_manager},
             {"spline", (uint8_t)config_defs::hip_controllers::spline},
             {"swingStanceFSRless", (uint8_t)config_defs::hip_controllers::swing_stance_fsrless},
+            {"swingstanceFSRless", (uint8_t)config_defs::hip_controllers::swing_stance_fsrless},
 
         };
         

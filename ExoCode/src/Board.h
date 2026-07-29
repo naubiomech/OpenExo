@@ -60,7 +60,7 @@
 				const unsigned int servo_pins[] = {};
 				
 				//Battery voltage sensing pin (for 0.5.1 Mark 3 only)
-				const unsigned int volt_sense = not_connected_pin;
+				const unsigned int volt_sense = 27;
             #endif
 
             const unsigned int sync_led_on_state = LOW;
@@ -392,7 +392,7 @@
 				const unsigned int servo_pins[] = {};
 				
 				//Battery voltage sensing pin (for 0.5.1 Mark 3 only)
-				const unsigned int volt_sense = not_connected_pin;//Set it to 27 to use the onboard voltage sensing. Refer to Config.h and modify RESISTOR_1 and RESISTOR_2 if needed.
+				const unsigned int volt_sense = 27;//Set it to 27 to use the onboard voltage sensing. Refer to Config.h and modify RESISTOR_1 and RESISTOR_2 if needed.
             #endif
 
             //Arduino compiles all files not just the ones that are used so this is not under teensy to prevent errors
