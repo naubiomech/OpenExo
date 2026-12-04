@@ -3071,10 +3071,10 @@ AngleBased::AngleBased(config_defs::joint_id id, ExoData *exo_data)
     state = 0;
     prev_state = 0;
     normalized_angle = 0.0;
-    max_angle = -100.0;
-    min_angle = 100.0;
-    local_angle_max = - 100.0;
-    local_angle_min = 100.0;
+    max_angle = 0.01;
+    min_angle = -0.01;
+    local_angle_max = 0.01;
+    local_angle_min = -0.01;
     recal_angle_flag = 0;
     prev_recal_angle_flag = 0;
     recal_angle_loop = 0;
@@ -3179,7 +3179,7 @@ float AngleBased::calc_motor_cmd()
                 rate.rate_bytes[i] = Wire.read();
             }
             float rate_angle = encoder_angle - delta_time*rate.estim_rate;
-            encoder_angle = 0.99*rate_angle + 0.01*(angle.estim_angle) - encoder_offset_0;
+            encoder_angle = 0.99*rate_angle + 0.01*(angle.estim_angle - encoder_offset_0);
         
             /**Wire.requestFrom(9, 4);
             for(int i=0; i<4; i++) {
@@ -3606,34 +3606,15 @@ void AngleBased::calibrate_encoders()
     float sum_encoder_readings = 0.0;                                        
     for (int i = 0; i < 5; i++)
     {
-        unsigned long delta_time_long = millis() - prev_time;
-        delta_time = delta_time_long / 1000.0;
-        prev_time = millis();
         if(_side_data->is_left)
         {
-            /* if(delta_time > 0.01)
-            { */
-            
-                Wire.requestFrom(9, 4);
-                for(int i=0; i<4; i++) {
-                    angle.angle_bytes[i] = Wire.read();
-                }
-                /* Wire.beginTransmission(9);
-                Wire.write(0);
-                Wire.endTransmission();
-                Wire.requestFrom(9, 4);
-                for(int i = 0; i < 4; i++)
-                {
-                    rate.rate_bytes[i] = Wire.read();
-                }
-                float rate_angle = encoder_angle - delta_time*rate.estim_rate; */
-                encoder_angle = angle.estim_angle; //0.99*rate_angle + 0.01*(angle.estim_angle - encoder_offset_0);
-                sum_encoder_readings += encoder_angle;
-           /*  }
-            else
-            {
-                i--;
-            } */
+        
+            Wire.requestFrom(9, 4);
+            for(int i=0; i<4; i++) {
+                angle.angle_bytes[i] = Wire.read();
+            }
+            encoder_angle = angle.estim_angle; //0.99*rate_angle + 0.01*(angle.estim_angle - encoder_offset_0);
+            sum_encoder_readings += encoder_angle;
         }
     }
     encoder_offset = sum_encoder_readings/5;
