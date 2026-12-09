@@ -51,9 +51,6 @@ volatile uint8_t pending_broadcast_address[6] = {0};
 unsigned long espnow_last_attempt_ms = 0;
 const unsigned long espnow_send_interval_ms = 10;
 
-// Temporary storage for the latest received ESP-NOW packet
-struct_message received_fsr_data;   
-
 // These two hold readings from each individual ESP32 sender
 struct_message board1_data = {0, 0.0, 0.0};      
 struct_message board2_data = {0, 0.0, 0.0};      
@@ -64,19 +61,36 @@ volatile bool i2c_sent_debug_pending = false;
 volatile bool i2c_sent_ready_status = false;
 
 volatile uint8_t i2c_last_reg = 0;
+volatile uint8_t i2c_sent_reg = 0;
+volatile uint8_t espnow_rx_error = 0;
 
 // I2C data request callback event
 void request_event() 
 {  
-  // flag to check if the requested board is ready to send
-  bool requested_side_ready = (current_register == REG_RIGHT_HEEL || current_register == REG_RIGHT_TOE) ? board1_ready : board2_ready;
+  // Use one register snapshot for both the readiness check and the reply.
+  uint8_t reg = current_register;
+  bool is_right_register = (reg == REG_RIGHT_HEEL || reg == REG_RIGHT_TOE);
+  bool is_left_register = (reg == REG_LEFT_HEEL || reg == REG_LEFT_TOE);
+
+  if (!is_right_register && !is_left_register)
+  {
+    float dummy = 0.0;
+    Wire.write((uint8_t*)&dummy, sizeof(float));
+    i2c_sent_ready_status = false;
+    i2c_sent_reg = reg;
+    i2c_sent_debug_pending = true;
+    return;
+  }
+
+  bool requested_side_ready = is_right_register ? board1_ready : board2_ready;
   if (!requested_side_ready)
   {
     // if not ready, send 0 over the line to not flood with garbage
     float dummy = 0.0;
     Wire.write((uint8_t*)&dummy, sizeof(float));
     i2c_sent_ready_status = false;
-    i2c_requested_debug_pending = true;
+    i2c_sent_reg = reg;
+    i2c_sent_debug_pending = true;
     return;
   }
 
@@ -96,9 +110,6 @@ void request_event()
   //   return; // skip sending if it's already been sent
   // }
 
-  // snapshot current register to avoid it being changed by receive_event
-  uint8_t reg = current_register;
-
   // send the register from the register array
   Wire.write(&registers[reg], FLOAT_SIZE);
 
@@ -109,7 +120,7 @@ void request_event()
   // Serial.println(registers[reg]);
 
   // mark for safe debug printing in main loop
-  i2c_last_reg = reg;
+  i2c_sent_reg = reg;
   i2c_sent_debug_pending = true;
 }
 
@@ -164,30 +175,62 @@ void write_float_to_register(uint8_t reg, float value)
 }
 
 // ESPNOW received data callback function
-void on_data_recv(const uint8_t * mac, const uint8_t * incoming_data, int len) {
-  
-  // Copy the received bytes into our struct
-  memcpy(&received_fsr_data, incoming_data, sizeof(received_fsr_data));
+void on_data_recv(const esp_now_recv_info_t *info, const uint8_t *incoming_data, int len) {
+  if (incoming_data == nullptr || len != static_cast<int>(sizeof(struct_message)))
+  {
+    espnow_rx_error = 1;
+    return;
+  }
+
+  if (info == nullptr || info->src_addr == nullptr)
+  {
+    espnow_rx_error = 2;
+    return;
+  }
+
+  uint8_t source_id;
+  if (memcmp(info->src_addr, broadcast_address_1, sizeof(broadcast_address_1)) == 0)
+  {
+    source_id = 1;
+  }
+  else if (memcmp(info->src_addr, broadcast_address_2, sizeof(broadcast_address_2)) == 0)
+  {
+    source_id = 2;
+  }
+  else
+  {
+    espnow_rx_error = 2;
+    return;
+  }
+
+  struct_message packet;
+  memcpy(&packet, incoming_data, sizeof(packet));
+
+  if (packet.id != source_id)
+  {
+    espnow_rx_error = 3;
+    return;
+  }
 
   // Print out what we received for debugging
   // Serial.print("Received ESPNOW packet from ID ");
-  // Serial.print(received_fsr_data.id);
+  // Serial.print(packet.id);
   // Serial.print(": reading1 = ");
-  // Serial.print(received_fsr_data.analog_reading_1, 6);
+  // Serial.print(packet.analog_reading_1, 6);
   // Serial.print(", reading2 = ");
-  // Serial.println(received_fsr_data.analog_reading_2, 6);
+  // Serial.println(packet.analog_reading_2, 6);
 
 
-  // Check which sender the packet came from based on ID
-  if (received_fsr_data.id == 2) 
+  // Route packets by sender MAC; require the embedded ID to agree.
+  if (source_id == 2)
   {
     // Save to board 2 struct
-    board2_data = received_fsr_data;
+    board2_data = packet;
     board2_ready = true; 
 
     // Load board readings into corresponding registers    
-    write_float_to_register(REG_LEFT_HEEL, board2_data.analog_reading_1);
-    write_float_to_register(REG_LEFT_TOE, board2_data.analog_reading_2);
+    write_float_to_register(REG_LEFT_HEEL, packet.analog_reading_1);
+    write_float_to_register(REG_LEFT_TOE, packet.analog_reading_2);
 
     // Print what registers we're loading values into for debugging
     // Serial.print(" Packed reading: ");
@@ -201,13 +244,13 @@ void on_data_recv(const uint8_t * mac, const uint8_t * incoming_data, int len) {
     // Serial.println(REG_LEFT_TOE);
   }
 
-  else if (received_fsr_data.id == 1) {
+  else if (source_id == 1) {
     // Save to board 1 struct
-    board1_data = received_fsr_data; 
+    board1_data = packet;
     board1_ready = true;
     // Load board readings into corresponding registers
-    write_float_to_register(REG_RIGHT_HEEL, board1_data.analog_reading_1);
-    write_float_to_register(REG_RIGHT_TOE, board1_data.analog_reading_2);
+    write_float_to_register(REG_RIGHT_HEEL, packet.analog_reading_1);
+    write_float_to_register(REG_RIGHT_TOE, packet.analog_reading_2);
 
     // // Print what registers we're loading values into for debugging
     // Serial.print(" Packed reading: ");
@@ -219,11 +262,6 @@ void on_data_recv(const uint8_t * mac, const uint8_t * incoming_data, int len) {
     // Serial.print(board1_data.analog_reading_2, 6);
     // Serial.print(" into register: ");
     // Serial.println(REG_RIGHT_TOE);
-  }
-
-  else {
-    // if ID doesn’t match 1 or 2, something is wrong
-    Serial.println("Error reading FSR data: Unknown board ID.");
   }
 
   // snippet to read the register value status for debugging
@@ -264,7 +302,7 @@ void setup()
   }
 
   // register our callback function so we get notified when new data is received/sent
-  esp_now_register_recv_cb((esp_now_recv_cb_t)on_data_recv);
+  esp_now_register_recv_cb(on_data_recv);
   esp_now_register_send_cb(on_data_sent);
  
   // Register ESPNOW peer
@@ -302,6 +340,25 @@ void setup()
 }
 
 void loop() {
+  if (espnow_rx_error != 0)
+  {
+    uint8_t error = espnow_rx_error;
+    espnow_rx_error = 0;
+    Serial.print("Rejected ESP-NOW packet: ");
+    if (error == 1)
+    {
+      Serial.println("unexpected payload length.");
+    }
+    else if (error == 2)
+    {
+      Serial.println("unknown or invalid sender address.");
+    }
+    else
+    {
+      Serial.println("sender MAC and packet ID disagree.");
+    }
+  }
+
   if (espnow_send_inflight && (unsigned long)(millis() - espnow_last_attempt_ms) >= 100)
   {
     espnow_send_inflight = false;
@@ -311,27 +368,31 @@ void loop() {
     // prints what registers are being requested
   if (i2c_requested_debug_pending) {
     i2c_requested_debug_pending = false;
-    Serial.print("I2C register requested: ");
-    Serial.println(i2c_last_reg);
+    // Serial.print("I2C register requested: ");
+    // Serial.println(i2c_last_reg);
   }
 
   // prints what registers are being sent (and if the callback passes the board-ready check)
   if (i2c_sent_debug_pending)
   {
     i2c_sent_debug_pending = false;
-    Serial.println("Request callback triggered.");
+    // Serial.println("Request callback triggered.");
 
     if (i2c_sent_ready_status == true)
     {
       Serial.print("Sent I2C register ");
-      Serial.print(i2c_last_reg);
+      Serial.print(i2c_sent_reg);
       Serial.print(", value: ");
-      Serial.println(registers[i2c_last_reg]);
+
+      float sent_value;
+
+      memcpy(&sent_value, &registers[i2c_sent_reg], sizeof(sent_value));
+      Serial.println(sent_value, 6);
     }
 
     else
     {
-      Serial.println("Error: Requested board not ready.");
+      // Serial.println("Error: Requested board not ready.");
     }
   }
   
